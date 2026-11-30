@@ -2061,7 +2061,8 @@ unsafe extern "system" fn window_messages(
         WM_SETCURSOR, WM_WINDOWPOSCHANGING,
     };
 
-    if message == WM_NCACTIVATE {
+    // Fullscreen has no title bar to paint, and hiding the window even briefly disturbs how its frames are shown.
+    if message == WM_NCACTIVATE && !has_fullscreen_style(hwnd) {
         return unsafe { activate_without_caption(hwnd, message, wparam, lparam) };
     }
     if message == WM_SETCURSOR && (lparam.0 & 0xffff) as u32 == HTCLIENT && POINTER_HIDDEN.load(Ordering::Relaxed) {
