@@ -139,9 +139,11 @@ function listInstallers(): string[] {
     return capture("b2", ["ls", "--recursive", `b2://${BUCKET}/installer/`]).split(/\r?\n/);
 }
 
+// `b2 file cat` can't write to the socket Node gives it as stdout.
 function readDoneFile(version: string, name: string): Entry {
-    const url = `b2://${BUCKET}/${doneFilePath(version, name)}`;
-    return JSON.parse(capture("b2", ["file", "cat", "--no-progress", url])) as Entry;
+    const file = path.join(emptyStaging(), `${name}.json`);
+    run("b2", ["file", "download", "--no-progress", `b2://${BUCKET}/${doneFilePath(version, name)}`, file]);
+    return JSON.parse(read(file)) as Entry;
 }
 
 function uploadDoneFile(version: string, name: string, contents: object): void {

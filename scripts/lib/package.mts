@@ -1,14 +1,18 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { readExtensions } from "./extensions.mts";
 import type { Extensions } from "./extensions.mts";
-import { download, root, run, write } from "./util.mts";
+import { download, messageOf, root, run, write } from "./util.mts";
 import { packageVersion } from "./version.mts";
 
 // The file cargo-packager would download itself.
 const APPRUN_URL = "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64";
+
+const PACKAGER_ATTEMPTS = 3;
+const PACKAGER_RETRY_SECONDS = 15;
 
 export async function packageApp(): Promise<void> {
     const version = packageVersion();
@@ -18,8 +22,24 @@ export async function packageApp(): Promise<void> {
     }
     const configPath = path.join(root, "target/packager.toml");
     write(configPath, config(slashPath(root), version, process.platform));
-    run("cargo", ["packager", "--release", "--config", configPath]);
+    await runPackager(configPath);
     console.log(`\nPackaged Rona ${version} into target/packager/`);
+}
+
+// cargo-packager downloads its tools from GitHub and doesn't try again when a download fails.
+async function runPackager(configPath: string): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            run("cargo", ["packager", "--release", "--config", configPath]);
+            return;
+        } catch (err) {
+            if (attempt === PACKAGER_ATTEMPTS) {
+                throw err;
+            }
+            console.error(`${messageOf(err)}, trying again in ${PACKAGER_RETRY_SECONDS} s`);
+            await sleep(PACKAGER_RETRY_SECONDS * 1000);
+        }
+    }
 }
 
 // cargo-packager's own AppRun ends up as 0744, which appimagetool refuses. It skips downloading one already there.
