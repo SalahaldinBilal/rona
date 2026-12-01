@@ -2,7 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+- Updates for your system no longer wait for the builds of other systems.
+
 ## [0.2.3] - 2026-12-01
+
+### Fixed
+- Fullscreen flickering in windows.
 
 ## [0.2.2] - 2026-11-28
 

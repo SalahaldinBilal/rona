@@ -1,17 +1,38 @@
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { readExtensions } from "./extensions.mts";
 import type { Extensions } from "./extensions.mts";
-import { root, run, write } from "./util.mts";
+import { download, root, run, write } from "./util.mts";
 import { packageVersion } from "./version.mts";
 
-export function packageApp(): void {
+// The file cargo-packager would download itself.
+const APPRUN_URL = "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64";
+
+export async function packageApp(): Promise<void> {
     const version = packageVersion();
     run("cargo", ["build", "--release"]);
+    if (process.platform === "linux") {
+        await prepareAppRun();
+    }
     const configPath = path.join(root, "target/packager.toml");
     write(configPath, config(slashPath(root), version, process.platform));
     run("cargo", ["packager", "--release", "--config", configPath]);
     console.log(`\nPackaged Rona ${version} into target/packager/`);
+}
+
+// cargo-packager's own AppRun ends up as 0744, which appimagetool refuses. It skips downloading one already there.
+async function prepareAppRun(): Promise<void> {
+    const cache = process.env.XDG_CACHE_HOME || path.join(homedir(), ".cache");
+    const tools = path.join(cache, ".cargo-packager/AppImage");
+    const file = path.join(tools, "AppRun-x86_64");
+    if (!existsSync(file)) {
+        const bytes = await download(APPRUN_URL);
+        mkdirSync(tools, { recursive: true });
+        write(file, bytes);
+    }
+    chmodSync(file, 0o755);
 }
 
 // TOML strings treat backslashes as escapes, and every tool here accepts forward slashes on Windows.

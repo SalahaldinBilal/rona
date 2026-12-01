@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { messageOf, root, run, TaskError, write } from "./util.mts";
+import { download, root, run, TaskError, write } from "./util.mts";
 
 const MPV_URL = "https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-gpl.zip";
 // Pinned so a changed or tampered download fails the build instead of being bundled.
@@ -36,17 +36,4 @@ export async function fetchMpv(): Promise<void> {
         throw new TaskError(`the archive has no libmpv-2.dll at its top level, check ${target}`);
     }
     console.log(`Extracted to ${target}`);
-}
-
-async function download(url: string): Promise<Buffer> {
-    let response: Response;
-    try {
-        response = await fetch(url);
-    } catch (err) {
-        throw new TaskError(`could not download ${url}: ${messageOf(err)}`);
-    }
-    if (!response.ok) {
-        throw new TaskError(`could not download ${url}: ${response.status} ${response.statusText}`);
-    }
-    return Buffer.from(await response.arrayBuffer());
 }

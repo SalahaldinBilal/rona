@@ -41,7 +41,7 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt::Display;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1979,7 +1979,7 @@ unsafe extern "system" fn recorder_messages(
 }
 
 #[cfg(target_os = "windows")]
-static FULLSCREEN_OVERSIZE: AtomicBool = AtomicBool::new(false);
+static FULLSCREEN_OVERSIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Fullscreen 1 px past the screen, so the window no longer covers it exactly.
 #[cfg(target_os = "windows")]

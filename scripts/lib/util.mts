@@ -43,6 +43,35 @@ export function run(program: string, args: string[], cwd: string = root): void {
     }
 }
 
+export function capture(program: string, args: string[]): string {
+    const result = spawnSync(program, args, {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "inherit"],
+        maxBuffer: 64 * 1024 * 1024,
+    });
+    if (result.error) {
+        throw new TaskError(`could not run ${program}: ${result.error.message}`);
+    }
+    if (result.status !== 0) {
+        throw new TaskError(`${program} ${args.slice(0, 2).join(" ")} failed with exit code ${result.status}`);
+    }
+    return result.stdout;
+}
+
+export async function download(url: string): Promise<Buffer> {
+    let response: Response;
+    try {
+        response = await fetch(url);
+    } catch (err) {
+        throw new TaskError(`could not download ${url}: ${messageOf(err)}`);
+    }
+    if (!response.ok) {
+        throw new TaskError(`could not download ${url}: ${response.status} ${response.statusText}`);
+    }
+    return Buffer.from(await response.arrayBuffer());
+}
+
 export function messageOf(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
 }

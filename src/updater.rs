@@ -20,25 +20,19 @@ const PUBLIC_KEY: &str = include_str!("../assets/update-key.pub");
 const TIMEOUT: Duration = Duration::from_secs(30);
 const PROGRESS_STEP_BYTES: u64 = 512 * 1024;
 
+// The version and notes at the top are only for 0.2.2 and earlier, each platform has its own.
 #[derive(Deserialize)]
 struct Manifest {
-    version: String,
-    #[serde(default)]
-    notes: String,
-    platforms: HashMap<String, Download>,
+    platforms: HashMap<String, Release>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-struct Download {
-    url: String,
-    signature: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 struct Release {
     version: String,
+    #[serde(default)]
     notes: String,
-    download: Download,
+    url: String,
+    signature: String,
 }
 
 #[derive(Default)]
@@ -176,20 +170,17 @@ fn fetch_release(url: &str) -> Result<Option<Release>, String> {
     newer_release(manifest, env!("CARGO_PKG_VERSION"), &platform())
 }
 
-fn newer_release(manifest: Manifest, current: &str, platform: &str) -> Result<Option<Release>, String> {
-    let latest = parse_version(&manifest.version)
-        .ok_or_else(|| format!("The update information has an unreadable version \"{}\".", manifest.version))?;
+// A platform is missing until its first deploy finishes, which is no error.
+fn newer_release(mut manifest: Manifest, current: &str, platform: &str) -> Result<Option<Release>, String> {
+    let Some(release) = manifest.platforms.remove(platform) else { return Ok(None) };
+    let latest = parse_version(&release.version)
+        .ok_or_else(|| format!("The update information has an unreadable version \"{}\".", release.version))?;
     let current = parse_version(current).ok_or("This build has an unreadable version.")?;
     if latest <= current {
         return Ok(None);
     }
-    let version = manifest.version.trim_start_matches('v').to_string();
-    let download = manifest
-        .platforms
-        .get(platform)
-        .cloned()
-        .ok_or_else(|| format!("Version {version} has no download for this system ({platform})."))?;
-    Ok(Some(Release { version, notes: manifest.notes, download }))
+    let version = release.version.trim_start_matches('v').to_string();
+    Ok(Some(Release { version, ..release }))
 }
 
 fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
@@ -230,7 +221,7 @@ fn download(app: &AppWindow) {
 
     let app_weak = app.as_weak();
     std::thread::spawn(move || {
-        info!("downloading update {} from {}", release.version, release.download.url);
+        info!("downloading update {} from {}", release.version, release.url);
         let progress_weak = app_weak.clone();
         let result = download_verified(&release, PUBLIC_KEY, move |fraction| {
             let app_weak = progress_weak.clone();
@@ -262,10 +253,10 @@ fn download(app: &AppWindow) {
 fn download_verified(release: &Release, public_key: &str, on_progress: impl Fn(f32)) -> Result<PathBuf, String> {
     let key = minisign_verify::PublicKey::decode(public_key.trim())
         .map_err(|err| format!("This build's update key is unreadable: {err}"))?;
-    let signature = minisign_verify::Signature::decode(&release.download.signature)
+    let signature = minisign_verify::Signature::decode(&release.signature)
         .map_err(|err| format!("The update's signature is unreadable: {err}"))?;
 
-    let response = agent().get(&release.download.url).call().map_err(|err| err.to_string())?;
+    let response = agent().get(&release.url).call().map_err(|err| err.to_string())?;
     let total = response.body().content_length();
     let mut reader = response.into_body().into_reader();
     let mut bytes = Vec::new();
@@ -352,16 +343,21 @@ fn hand_off(update: PathBuf) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    // Linux failed to build on 0.3.0, so it's still on 0.2.0.
     const MANIFEST: &str = r##"{
-  "version": "v0.2.0",
-  "notes": "- Chapter skipping.",
+  "version": "v0.3.0",
+  "notes": "- Plugins.",
   "pub_date": "2026-11-16T12:00:00+00:00",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://rona.won.fyi/installer/0.2.0/rona_0.2.0_x64-setup.exe",
+      "version": "v0.3.0",
+      "notes": "- Plugins.",
+      "url": "https://rona.won.fyi/installer/0.3.0/rona_0.3.0_x64-setup.exe",
       "signature": "untrusted comment: signature from minisign secret key\nRUQ...\n"
     },
     "linux-x86_64": {
+      "version": "v0.2.0",
+      "notes": "- Chapter skipping.",
       "url": "https://rona.won.fyi/installer/0.2.0/rona_0.2.0_amd64.AppImage",
       "signature": "untrusted comment: signature from minisign secret key\nRUQ...\n"
     }
@@ -376,13 +372,20 @@ mod tests {
     fn a_newer_release_gives_this_platforms_download() {
         let release = newer_release(manifest(), "0.1.0", "linux-x86_64").unwrap().unwrap();
         assert_eq!(release.version, "0.2.0");
-        assert_eq!(release.download.url, "https://rona.won.fyi/installer/0.2.0/rona_0.2.0_amd64.AppImage");
+        assert_eq!(release.notes, "- Chapter skipping.");
+        assert_eq!(release.url, "https://rona.won.fyi/installer/0.2.0/rona_0.2.0_amd64.AppImage");
     }
 
     #[test]
     fn the_same_or_an_older_release_is_no_update() {
-        assert_eq!(newer_release(manifest(), "0.2.0", "windows-x86_64").unwrap(), None);
+        assert_eq!(newer_release(manifest(), "0.3.0", "windows-x86_64").unwrap(), None);
         assert_eq!(newer_release(manifest(), "0.10.0", "windows-x86_64").unwrap(), None);
+    }
+
+    #[test]
+    fn a_newer_version_for_another_platform_is_no_update() {
+        assert_eq!(newer_release(manifest(), "0.2.0", "linux-x86_64").unwrap(), None);
+        assert_eq!(newer_release(manifest(), "0.2.0", "windows-x86_64").unwrap().unwrap().version, "0.3.0");
     }
 
     #[test]
@@ -394,8 +397,8 @@ mod tests {
     }
 
     #[test]
-    fn a_release_without_this_platform_is_an_error() {
-        assert!(newer_release(manifest(), "0.1.0", "linux-aarch64").is_err());
+    fn a_platform_that_was_never_deployed_is_no_update() {
+        assert_eq!(newer_release(manifest(), "0.1.0", "linux-aarch64").unwrap(), None);
     }
 
     // Serves `files` by path, one request per connection, until the test ends.
@@ -446,7 +449,12 @@ mod tests {
             "notes": "- Something new.",
             "pub_date": "2026-11-16T12:00:00+00:00",
             "platforms": {
-                platform(): { "url": format!("{base}/rona_9.0.0_x64-setup.exe"), "signature": signature }
+                platform(): {
+                    "version": "v9.0.0",
+                    "notes": "- Something new.",
+                    "url": format!("{base}/rona_9.0.0_x64-setup.exe"),
+                    "signature": signature
+                }
             }
         });
         let manifest_base = serve(vec![("/latest.json", manifest.to_string().into_bytes())]);

@@ -62,6 +62,12 @@ export function isVersion(text: string): boolean {
     return /^\d+\.\d+\.\d+$/.test(text);
 }
 
+/** Negative when `a` is older than `b`, 0 when they are the same. */
+export function compareVersions(a: string, b: string): number {
+    const [left, right] = [a.split(".").map(Number), b.split(".").map(Number)];
+    return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+}
+
 // Only a line that starts with `version =` is the package's, dependency versions sit inside `{ ... }`.
 export function setPackageVersion(cargo: string, version: string): string | undefined {
     if (!PACKAGE_VERSION.test(cargo)) {

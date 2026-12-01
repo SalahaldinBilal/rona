@@ -6,14 +6,20 @@ on:
       - "v*.*.*"
   workflow_dispatch:
 
-env:
-  CARGO_PACKAGER_VERSION: 0.11.8
+# A moved tag waits for the run of the old one, so it sees which platforms that one deployed.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   check:
     name: Check version
     if: github.actor == 'SalahaldinBilal'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      deployed: ${{ steps.deployed.outputs.deployed }}
     steps:
       - uses: actions/checkout@v7
 
@@ -26,8 +32,27 @@ jobs:
             exit 1
           fi
 
-  build:
-    name: Build (${{ matrix.name }})
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Find what is already done for this tag
+        id: deployed
+        env:
+          B2_APPLICATION_KEY_ID: ${{ secrets.B2_APPLICATION_KEY_ID }}
+          B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+        run: |
+          deployed='[]'
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            pip install b2
+            deployed=$(node scripts/tasks.mts deployed)
+          fi
+          echo "Already deployed: $deployed"
+          echo "deployed=$deployed" >> "$GITHUB_OUTPUT"
+
+  platform:
+    name: ${{ matrix.name }}
     needs: check
     strategy:
       fail-fast: false
@@ -40,96 +65,25 @@ jobs:
           - name: linux
             runner: ubuntu-24.04
             bundle: target/packager/*.AppImage
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      # Node runs the .mts task scripts as they are, by stripping their types.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          # The scripts install nothing, so there is nothing to cache.
-          package-manager-cache: false
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: "v0-rust-${{ matrix.name }}"
-          cache-on-failure: true
-          cache-bin: true
-
-      - name: Install Linux build dependencies
-        if: matrix.name == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libmpv-dev libfontconfig1-dev libxkbcommon-dev libgtk-3-dev libwayland-dev \
-            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev file
-
-      - name: Install cargo-packager
-        run: cargo install cargo-packager --version ${{ env.CARGO_PACKAGER_VERSION }} --locked
-
-      - name: Fetch libmpv
-        if: matrix.name == 'windows'
-        run: node scripts/tasks.mts fetch-mpv
-
-      - name: Package
-        env:
-          # linuxdeploy is itself an AppImage, and the runner has no FUSE to mount it.
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: node scripts/tasks.mts package
-
-      - name: The AppImage starts and loads libmpv
-        if: matrix.name == 'linux'
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: "1"
-        run: |
-          appimage=$(ls target/packager/*.AppImage)
-          chmod +x "$appimage"
-          "$appimage" --version
-
-      - name: Upload bundle artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: bundle-${{ matrix.name }}
-          path: ${{ matrix.bundle }}
-          retention-days: 1
-
-  deploy:
-    name: Deploy
-    needs: build
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: bundle-*
-          path: bundles
-
-      - name: Install B2 CLI
-        run: pip install b2
-
-      - name: Deploy
-        env:
-          B2_APPLICATION_KEY_ID: ${{ secrets.B2_APPLICATION_KEY_ID }}
-          B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
-          RONA_SIGN_KEY: ${{ secrets.RONA_SIGN_KEY }}
-          RONA_SIGN_PASSWORD: ${{ secrets.RONA_SIGN_PASSWORD }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/tasks.mts deploy
+    uses: ./.github/workflows/platform.yml
+    with:
+      name: ${{ matrix.name }}
+      runner: ${{ matrix.runner }}
+      bundle: ${{ matrix.bundle }}
+      deployed: ${{ contains(fromJSON(needs.check.outputs.deployed), matrix.name) }}
+    secrets:
+      B2_APPLICATION_KEY_ID: ${{ secrets.B2_APPLICATION_KEY_ID }}
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      RONA_SIGN_KEY: ${{ secrets.RONA_SIGN_KEY }}
+      RONA_SIGN_PASSWORD: ${{ secrets.RONA_SIGN_PASSWORD }}
 
   nix:
     name: Nix (${{ matrix.runner }})
     needs: check
+    # Both or neither, so the commit stable moves to is in the cache for both architectures.
+    if: ${{ !contains(fromJSON(needs.check.outputs.deployed), 'nix') }}
     strategy:
       fail-fast: false
       matrix:
@@ -149,9 +103,10 @@ jobs:
       - name: Build
         run: nix build --print-build-logs .
 
+  # Skipped along with the Nix builds, or when one of them fails.
   stable:
     name: Move stable branch
-    needs: [deploy, nix]
+    needs: nix
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
@@ -162,4 +117,33 @@ jobs:
           fetch-depth: 0
 
       - name: Fast-forward stable to the tag
-        run: git push origin HEAD:refs/heads/stable
+        run: |
+          git fetch origin refs/heads/stable
+          if git merge-base --is-ancestor HEAD FETCH_HEAD; then
+            echo "stable is already at this tag or past it"
+          else
+            git push origin HEAD:refs/heads/stable
+          fi
+
+  nix-done:
+    name: Mark Nix done
+    needs: stable
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install B2 CLI
+        run: pip install b2
+
+      - name: Mark done
+        env:
+          B2_APPLICATION_KEY_ID: ${{ secrets.B2_APPLICATION_KEY_ID }}
+          B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+        run: node scripts/tasks.mts nix-done
