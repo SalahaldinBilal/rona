@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-01
+
 ### Changed
 - Updates for your system no longer wait for the builds of other systems.
 
