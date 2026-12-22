@@ -8,6 +8,15 @@ use crate::mpv::{Mpv, RenderContext};
 
 const RESIZE_SETTLE_DELAY: Duration = Duration::from_millis(1);
 
+/// How the last draw went, for the performance log.
+#[derive(Clone, Copy, Default)]
+pub struct Timings {
+    pub renderer: &'static str,
+    pub new_frame: bool,
+    pub render: Duration,
+    pub lock: Duration,
+}
+
 #[derive(Clone, Copy)]
 pub struct Area {
     pub x: i32,
@@ -45,6 +54,7 @@ pub struct VideoLayer {
     size: (i32, i32),
     pending_size: Option<((i32, i32), Instant)>,
     render_context: RenderContext,
+    timings: Timings,
 }
 
 impl VideoLayer {
@@ -63,6 +73,7 @@ impl VideoLayer {
             size: (0, 0),
             pending_size: None,
             render_context,
+            timings: Timings::default(),
         };
 
         #[cfg(windows)]
@@ -103,6 +114,10 @@ impl VideoLayer {
         Ok(layer(gl, Target::Renderbuffer(renderbuffer), render_context))
     }
 
+    pub fn timings(&self) -> Timings {
+        self.timings
+    }
+
     pub fn resize_pending(&self) -> bool {
         self.pending_size.is_some()
     }
@@ -118,6 +133,10 @@ impl VideoLayer {
         hold: bool,
         backdrop: [f32; 3],
     ) -> Result<(), String> {
+        self.timings = Timings {
+            renderer: if self.top_row_first() { "Direct3D 11" } else { "OpenGL" },
+            ..Default::default()
+        };
         if window.0 <= 0 || window.1 <= 0 {
             return Ok(());
         }
@@ -126,7 +145,11 @@ impl VideoLayer {
             return Ok(());
         }
         let resized = self.follow_area_size((area.width, area.height), Instant::now(), resize_now)?;
-        if !hold && (self.render_context.has_new_frame() || resized) {
+        let started = Instant::now();
+        if !hold {
+            self.timings.new_frame = self.render_context.has_new_frame();
+        }
+        if !hold && (self.timings.new_frame || resized) {
             let rendered = match &self.target {
                 Target::Renderbuffer(_) => self.render_context.render(
                     self.framebuffer.0.get() as i32,
@@ -142,6 +165,7 @@ impl VideoLayer {
             };
             rendered.map_err(|err| err.to_string())?;
         }
+        self.timings.render = started.elapsed();
         let source = if self.size == (area.width, area.height) {
             self.whole_buffer()
         } else {
@@ -277,7 +301,7 @@ impl VideoLayer {
         Some((width as u32, height as u32, top_down))
     }
 
-    unsafe fn present(&self, window: (i32, i32), area: Area, source: (i32, i32, i32, i32), backdrop: [f32; 3]) {
+    unsafe fn present(&mut self, window: (i32, i32), area: Area, source: (i32, i32, i32, i32), backdrop: [f32; 3]) {
         let (source_left, source_low, source_right, source_high) = source;
         let (x, y, width, height) =
             self.video_rect(window, area, (source_right - source_left, source_high - source_low));
@@ -285,12 +309,14 @@ impl VideoLayer {
         let gl = &self.gl;
         unsafe {
             self.clear_window(window, backdrop);
+            let started = Instant::now();
             #[cfg(windows)]
             if let Target::Direct3D(target) = &self.target
                 && !target.lock()
             {
                 return;
             }
+            self.timings.lock = started.elapsed();
             let (destination_top, destination_bottom) =
                 if self.top_row_first() { (y + height, y) } else { (y, y + height) };
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.framebuffer));

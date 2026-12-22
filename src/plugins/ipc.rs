@@ -655,21 +655,9 @@ mod platform {
     }
 
     pub fn parent_program() -> String {
-        use windows::Win32::System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
-        };
-        let own = std::process::id();
-        let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return String::new() };
-        let snapshot = Owned(snapshot);
-        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut found = unsafe { Process32FirstW(snapshot.0, &mut entry) }.is_ok();
-        while found {
-            if entry.th32ProcessID == own {
-                return program_of(entry.th32ParentProcessID);
-            }
-            found = unsafe { Process32NextW(snapshot.0, &mut entry) }.is_ok();
-        }
-        String::new()
+        crate::diagnostics::process_entry(std::process::id())
+            .map(|entry| program_of(entry.th32ParentProcessID))
+            .unwrap_or_default()
     }
 
     pub fn endpoint_name(base: &str) -> String {

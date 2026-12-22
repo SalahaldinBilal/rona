@@ -545,6 +545,19 @@ component InterfacePage inherits Page {
         text: "Try this if fullscreen gets stuck showing the video while clicks and keys go to other programs. The extra pixel is off screen. Edges next to another screen stay as they are.";
     }
 
+    Gap {}
+    SectionHeading { text: "TROUBLESHOOTING"; }
+
+    Checkbox {
+        text: "Log playback performance";
+        checked <=> Settings.log-performance;
+        toggled => { Settings.changed(); }
+    }
+
+    InfoText {
+        text: "Turn this on before you try to get playback to lag, then note the time it happens. Logs are kept for 7 days in " + Settings.log-folder;
+    }
+
     if PluginsUi.control-prefs.length > 0: VerticalLayout {
         spacing: 10px;
 

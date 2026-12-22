@@ -49,7 +49,10 @@ pub fn frame_drawn() {
 
 pub fn window_event(window: &str, event: &WindowEvent) {
     match event {
-        WindowEvent::Focused(focused) => info!("{window} {}", if *focused { "focused" } else { "lost focus" }),
+        WindowEvent::Focused(focused) => {
+            info!("{window} {}", if *focused { "focused" } else { "lost focus" });
+            crate::performance::focus_changed();
+        }
         WindowEvent::Occluded(occluded) => info!("{window} {}", if *occluded { "occluded" } else { "no longer occluded" }),
         WindowEvent::CursorEntered { .. } => debug!("pointer entered the {window}"),
         WindowEvent::CursorLeft { .. } => debug!("pointer left the {window}"),
@@ -97,7 +100,7 @@ fn watch() {
 }
 
 #[cfg(windows)]
-pub use desktop::{set_main_window, set_recorder_window};
+pub use desktop::{process_entry, program_name, set_main_window, set_recorder_window};
 
 // Which window has focus, which one is under the pointer in fullscreen, and how the main window sits.
 #[cfg(windows)]
@@ -105,15 +108,14 @@ mod desktop {
     use std::sync::atomic::{AtomicIsize, Ordering};
 
     use windows::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
         GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_CAPTION,
         WS_EX_TOPMOST, WindowFromPoint,
     };
-    use windows::core::PWSTR;
 
     use crate::logging::{debug, info};
 
@@ -216,15 +218,20 @@ mod desktop {
         format!("{} (process {pid}, {class})", program_name(pid).unwrap_or_else(|| "unknown program".into()))
     }
 
-    fn program_name(pid: u32) -> Option<String> {
-        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
-        let mut path = [0u16; 1024];
-        let mut length = path.len() as u32;
-        let result =
-            unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut length) };
-        let _ = unsafe { CloseHandle(process) };
-        result.ok()?;
-        let path = String::from_utf16_lossy(&path[..length as usize]);
-        path.rsplit(['\\', '/']).next().map(str::to_string)
+    pub fn program_name(pid: u32) -> Option<String> {
+        let name = process_entry(pid)?.szExeFile;
+        Some(String::from_utf16_lossy(name.split(|unit| *unit == 0).next().unwrap_or_default()))
+    }
+
+    /// From the process list, since Windows doesn't let us open some of its own processes, like dwm.
+    pub fn process_entry(pid: u32) -> Option<PROCESSENTRY32W> {
+        let processes = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = unsafe { Process32FirstW(processes, &mut entry) }.is_ok();
+        while found && entry.th32ProcessID != pid {
+            found = unsafe { Process32NextW(processes, &mut entry) }.is_ok();
+        }
+        let _ = unsafe { CloseHandle(processes) };
+        found.then_some(entry)
     }
 }

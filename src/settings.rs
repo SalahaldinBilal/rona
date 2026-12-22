@@ -8,8 +8,9 @@ use std::time::Duration;
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::http_cache::{self, NetworkOptions};
-use crate::logging::{debug, info, warn};
+use crate::logging::{self, debug, info, warn};
 use crate::mpv::Mpv;
+use crate::performance;
 use crate::shortcuts::{self, Action};
 use crate::video::Renderer;
 use crate::{
@@ -93,6 +94,7 @@ pub struct Config {
     pub hide_controls_after: f64,
     pub osd_duration: f64,
     pub fullscreen_oversize: bool,
+    pub log_performance: bool,
 
     // Empty for the default theme.
     pub theme: String,
@@ -152,6 +154,7 @@ impl Default for Config {
             hide_controls_after: 2.5,
             osd_duration: 1.2,
             fullscreen_oversize: false,
+            log_performance: false,
 
             theme: String::new(),
 
@@ -249,6 +252,7 @@ impl Config {
                 self.hide_controls_after = defaults.hide_controls_after;
                 self.osd_duration = defaults.osd_duration;
                 self.fullscreen_oversize = defaults.fullscreen_oversize;
+                self.log_performance = defaults.log_performance;
             }
             // 6 is the theme page, which reverts its profile in theme.rs instead.
             7 => self.shortcuts = defaults.shortcuts,
@@ -342,6 +346,7 @@ impl Config {
             ("hide-controls-after", self.hide_controls_after.to_string()),
             ("osd-duration", self.osd_duration.to_string()),
             ("fullscreen-oversize", yes_no(self.fullscreen_oversize)),
+            ("log-performance", yes_no(self.log_performance)),
             ("theme", self.theme.clone()),
             ("check-updates", yes_no(self.check_updates)),
         ]
@@ -405,6 +410,7 @@ impl Config {
             "hide-controls-after" => set_number(&mut self.hide_controls_after, value, is_positive),
             "osd-duration" => set_number(&mut self.osd_duration, value, is_positive),
             "fullscreen-oversize" => set_flag(&mut self.fullscreen_oversize, value),
+            "log-performance" => set_flag(&mut self.log_performance, value),
             "theme" => self.theme = value.into(),
             "check-updates" => set_flag(&mut self.check_updates, value),
             _ => {
@@ -680,6 +686,8 @@ fn write_ui(ui: &SettingsUi, config: &Config, devices: &[AudioDevice]) {
     ui.set_osd_duration(config.osd_duration.to_string().into());
     ui.set_fullscreen_oversize(config.fullscreen_oversize);
     ui.set_fullscreen_oversize_available(cfg!(windows));
+    ui.set_log_performance(config.log_performance);
+    ui.set_log_folder(logging::log_dir().map(|dir| dir.display().to_string()).unwrap_or_default().into());
 
     ui.set_shortcuts(shortcut_model(config));
 
@@ -742,6 +750,7 @@ fn read_ui(ui: &SettingsUi, config: &mut Config, devices: &[AudioDevice]) {
     set_number(&mut config.hide_controls_after, &ui.get_hide_controls_after(), is_positive);
     set_number(&mut config.osd_duration, &ui.get_osd_duration(), is_positive);
     config.fullscreen_oversize = ui.get_fullscreen_oversize();
+    config.log_performance = ui.get_log_performance();
 
     config.check_updates = ui.get_check_updates();
 }
@@ -760,6 +769,7 @@ fn apply(mpv: &Mpv, app: &AppWindow, old: Option<&Config>, new: &Config, default
     app.global::<Player>().set_volume_limit(new.volume_limit());
     update_window_level(app);
     set_fullscreen_oversize(app, new.fullscreen_oversize);
+    performance::set_enabled(mpv, app, new.log_performance);
 }
 
 fn log_changes(old: &Config, new: &Config) {

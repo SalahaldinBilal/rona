@@ -17,6 +17,7 @@ mod media;
 mod mkv_cut;
 mod mpv;
 mod opener;
+mod performance;
 mod playlist;
 mod playlist_edit;
 mod playlist_file;
@@ -411,6 +412,7 @@ fn run(arguments: Arguments) -> Result<(), Box<dyn Error>> {
     diagnostics::start();
     let ran = app.run();
     diagnostics::stop();
+    performance::stop();
     ran?;
     info!("event loop ended");
     plugins::ui::shutdown();
@@ -534,6 +536,7 @@ fn drain_events(mpv: &Mpv, app: &AppWindow, state: &EventState) {
             Event::PropertyChange { id: PAUSE, value: Some(PropertyValue::Flag(paused)) } => {
                 info!("{} at {:.1} s", if paused { "paused" } else { "playing" }, player.get_position());
                 player.set_paused(paused);
+                performance::interrupted();
                 update_window_level(app);
                 if paused && player.get_phase() == Phase::Playing {
                     resume::save_soon();
@@ -647,6 +650,7 @@ fn drain_events(mpv: &Mpv, app: &AppWindow, state: &EventState) {
                     info!("{} at {:.1} s", if waiting { "buffering" } else { "buffered" }, player.get_position());
                 }
                 player.set_buffering(waiting);
+                performance::interrupted();
             }
             Event::PropertyChange { id: BUFFERING_STATE, value } => {
                 player.set_buffer_percent(number(value).unwrap_or(0.0) as i32);
@@ -656,6 +660,7 @@ fn drain_events(mpv: &Mpv, app: &AppWindow, state: &EventState) {
                     debug!("{} at {:.1} s", if seeking { "seeking" } else { "seek done" }, player.get_position());
                 }
                 player.set_seeking(seeking);
+                performance::interrupted();
             }
             Event::PropertyChange { id: PATH, value } => {
                 let path = text(value);
@@ -756,6 +761,7 @@ fn drain_events(mpv: &Mpv, app: &AppWindow, state: &EventState) {
                 }
             }
             Event::PlaybackRestart => {
+                performance::interrupted();
                 if player.get_phase() == Phase::Opening {
                     let opened = state.open_started.lock().ok().and_then(|started| *started);
                     match opened {
@@ -1365,6 +1371,7 @@ fn attach_video(
     let app_weak = app.as_weak();
     let mut video: Option<VideoLayer> = None;
     let mut showed_cover = false;
+    let mut draw_started = Instant::now();
 
     app.window().set_rendering_notifier(move |state, graphics_api| match state {
         RenderingState::RenderingSetup => {
@@ -1393,6 +1400,7 @@ fn attach_video(
         }
         RenderingState::BeforeRendering => {
             diagnostics::frame_drawn();
+            draw_started = Instant::now();
             if let (Some(video), Some(app)) = (&mut video, app_weak.upgrade()) {
                 let window = app.window();
                 let size = window.size();
@@ -1444,6 +1452,16 @@ fn attach_video(
         RenderingState::RenderingTeardown => {
             info!("rendering torn down");
             video = None;
+        }
+        RenderingState::AfterRendering => {
+            if let Some(video) = &video
+                && performance::is_enabled()
+            {
+                let (timings, drawing, drawn) = (video.timings(), draw_started.elapsed(), Instant::now());
+                let _ = slint::invoke_from_event_loop(move || {
+                    performance::frame_shown(performance::Frame { timings, drawing, swap: drawn.elapsed() });
+                });
+            }
         }
         _ => {}
     })
