@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-23
+
 ### Added
 - Log playback performance (Settings > Interface), off by default. It logs how long frames take to draw, late frames, the screen in use and, on Windows, which programs use the GPU, to help track down lag.
 
