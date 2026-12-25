@@ -338,6 +338,8 @@ fn run(arguments: Arguments) -> Result<(), Box<dyn Error>> {
     }
 
     let config: SharedConfig = Rc::new(RefCell::new(settings::load()));
+    #[cfg(target_os = "windows")]
+    set_process_priority(config.borrow().process_priority());
     let saved_state: SharedState = Rc::new(RefCell::new(state::load()));
     let app = AppWindow::new()?;
     color::wire(&app);
@@ -2023,6 +2025,23 @@ fn set_fullscreen_oversize(app: &AppWindow, on: bool) {
 
 #[cfg(not(target_os = "windows"))]
 fn set_fullscreen_oversize(_app: &AppWindow, _on: bool) {}
+
+#[cfg(target_os = "windows")]
+fn set_process_priority(priority: &str) {
+    use windows::Win32::System::Threading::{
+        ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, SetPriorityClass,
+    };
+
+    let class = match priority {
+        "high" => HIGH_PRIORITY_CLASS,
+        "above-normal" => ABOVE_NORMAL_PRIORITY_CLASS,
+        _ => NORMAL_PRIORITY_CLASS,
+    };
+    match unsafe { SetPriorityClass(GetCurrentProcess(), class) } {
+        Ok(()) => info!("process priority: {priority}"),
+        Err(err) => warn!("could not set the process priority to {priority}: {err}"),
+    }
+}
 
 // winit removes WS_CAPTION only while fullscreen.
 #[cfg(target_os = "windows")]

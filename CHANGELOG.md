@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Process priority (Settings > Video, Windows only). Rona starts at above normal by default, which fixes video lagging when Rona isn't focused and the CPU is busy. Changing it needs a restart.
+
 ## [0.2.5] - 2026-12-23
 
 ### Added

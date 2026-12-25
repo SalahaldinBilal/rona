@@ -283,6 +283,33 @@ component VideoPage inherits Page {
             selected => { Settings.changed(); }
         }
     }
+
+    if Settings.process-priority-available: VerticalLayout {
+        spacing: 10px;
+
+        Gap {}
+        SectionHeading { text: "PERFORMANCE"; }
+
+        LabeledRow {
+            label: "Process priority";
+
+            Segmented {
+                horizontal-stretch: 1;
+                options: ["Normal", "Above normal", "High"];
+                current-index <=> Settings.process-priority;
+                selected => { Settings.changed(); }
+            }
+        }
+
+        InfoText {
+            text: "Above normal keeps video smooth when other programs keep the CPU busy and Rona isn't focused. High can slow down other programs.";
+        }
+
+        if Settings.process-priority != Settings.process-priority-at-start: InfoText {
+            text: "Restart Rona to switch to this priority.";
+            color: Theme.accent;
+        }
+    }
 }
 
 component AudioPage inherits Page {

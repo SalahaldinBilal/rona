@@ -60,6 +60,7 @@ Rendering and the UI thread:
 - A side panel narrows the video area, and mpv puts text subtitles in any black bars. So `without_panel_bars` in `main.rs` makes the area mpv renders into shorter, keeping only the bars the video has at the window's full width (from `video-out-params` `dw`, `dh` and `rotate`). Toggling `sub-use-margins` instead would also pull a wide film's subtitles out of its own bars.
 - mpv runs with `video-timing-offset=0`. Otherwise the render call blocks the UI thread for up to 50 ms waiting for a frame's display time.
 - Everything the UI thread does blocks the picture, because Slint presents frames from that thread. Keep slow work off it.
+- On Windows Rona starts at above normal priority ("Process priority" in Video settings, `process-priority`, only read at startup). Windows gives the focused program an advantage on a full CPU, so at normal priority an unfocused Rona waited for CPU time and dropped frames. High did no better in tests.
 
 Talking to mpv:
 - Commands use `mpv_command_async`. Failures arrive later as `Event::CommandFailed`. `Mpv::command` gives each command its own reply id (high bit set, apart from the ids passed to `command_with_id`) and keeps its arguments until the reply, so the failure names the command.

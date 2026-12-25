@@ -38,6 +38,7 @@ const RENDERER_CHOICES: &[usize] = &[0, 2];
 const RENDERER_HINT: &str = "Auto uses Direct3D 11.";
 #[cfg(not(windows))]
 const RENDERER_HINT: &str = "Auto uses OpenGL.";
+const PROCESS_PRIORITIES: [&str; 3] = ["normal", "above-normal", "high"];
 const ASPECT_RATIOS: [&str; 5] = ["-1", "16:9", "4:3", "21:9", "2.35:1"];
 const VOLUME_LIMITS: [&str; 3] = ["100", "150", "200"];
 const DOUBLE_CLICK_CHOICES: [&str; 2] = ["fullscreen", "nothing"];
@@ -64,6 +65,7 @@ pub struct Config {
     pub deband: bool,
     pub denoise: usize,
     pub aspect: usize,
+    pub process_priority: usize,
 
     pub audio_languages: String,
     pub volume_max: usize,
@@ -124,6 +126,7 @@ impl Default for Config {
             deband: false,
             denoise: 0,
             aspect: 0,
+            process_priority: 1,
 
             audio_languages: String::new(),
             volume_max: 0,
@@ -184,6 +187,11 @@ impl Config {
         }
     }
 
+    #[cfg(windows)]
+    pub fn process_priority(&self) -> &'static str {
+        PROCESS_PRIORITIES[self.process_priority]
+    }
+
     fn network(&self) -> NetworkOptions {
         NetworkOptions {
             connect_timeout: Duration::from_secs_f64(self.connect_timeout),
@@ -218,6 +226,7 @@ impl Config {
                 self.deband = defaults.deband;
                 self.denoise = defaults.denoise;
                 self.aspect = defaults.aspect;
+                self.process_priority = defaults.process_priority;
             }
             2 => {
                 self.audio_languages = defaults.audio_languages;
@@ -320,6 +329,7 @@ impl Config {
             ("deband", yes_no(self.deband)),
             ("denoise", DENOISE_CHOICES[self.denoise].into()),
             ("aspect", ASPECT_RATIOS[self.aspect].into()),
+            ("process-priority", PROCESS_PRIORITIES[self.process_priority].into()),
             ("audio-languages", self.audio_languages.clone()),
             ("volume-max", VOLUME_LIMITS[self.volume_max].into()),
             ("normalize", yes_no(self.normalize)),
@@ -382,6 +392,7 @@ impl Config {
             "deband" => set_flag(&mut self.deband, value),
             "denoise" => set_choice(&mut self.denoise, value, &DENOISE_CHOICES),
             "aspect" => set_choice(&mut self.aspect, value, &ASPECT_RATIOS),
+            "process-priority" => set_choice(&mut self.process_priority, value, &PROCESS_PRIORITIES),
             "audio-languages" => self.audio_languages = value.into(),
             "volume-max" => set_choice(&mut self.volume_max, value, &VOLUME_LIMITS),
             "normalize" => set_flag(&mut self.normalize, value),
@@ -655,6 +666,7 @@ fn write_ui(ui: &SettingsUi, config: &Config, devices: &[AudioDevice]) {
     ui.set_deband(config.deband);
     ui.set_denoise(config.denoise as i32);
     ui.set_aspect(config.aspect as i32);
+    ui.set_process_priority(config.process_priority as i32);
 
     ui.set_audio_languages(config.audio_languages.as_str().into());
     ui.set_volume_max(config.volume_max as i32);
@@ -717,6 +729,7 @@ fn read_ui(ui: &SettingsUi, config: &mut Config, devices: &[AudioDevice]) {
     config.deband = ui.get_deband();
     config.denoise = index(ui.get_denoise(), DENOISE_CHOICES.len());
     config.aspect = index(ui.get_aspect(), ASPECT_RATIOS.len());
+    config.process_priority = index(ui.get_process_priority(), PROCESS_PRIORITIES.len());
 
     config.audio_languages = ui.get_audio_languages().trim().into();
     config.volume_max = index(ui.get_volume_max(), VOLUME_LIMITS.len());
@@ -817,6 +830,8 @@ pub fn wire(mpv: &Mpv, app: &AppWindow, config: &SharedConfig) {
         ui.set_renderers(ModelRc::new(VecModel::from(labels)));
         ui.set_renderer_hint(RENDERER_HINT.into());
         ui.set_renderer_at_start(renderer_index(config.renderer));
+        ui.set_process_priority_at_start(config.process_priority as i32);
+        ui.set_process_priority_available(cfg!(windows));
         ensure_audio_device(&mut lock_devices(&devices), &config.audio_device);
         write_ui(&ui, &config, &lock_devices(&devices));
         apply(mpv, app, None, &config, &defaults);
