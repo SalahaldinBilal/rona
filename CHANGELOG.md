@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-31
+
 ### Fixed
 - Rona sometimes staying in Alt+Tab after it was closed on Windows.
 
