@@ -1946,28 +1946,17 @@ fn subclass_window(app: &AppWindow) {
 #[cfg(not(target_os = "windows"))]
 fn subclass_window(_app: &AppWindow) {}
 
-// On focus changes Windows paints its own title bar over a frameless window, which winit keeps WS_CAPTION on.
-// Without WS_VISIBLE for that one call it can't paint, and winit still sees the focus change.
+// An lparam of -1 stops Windows from painting its own title bar over the frameless window.
 #[cfg(target_os = "windows")]
 unsafe fn activate_without_caption(
     hwnd: windows::Win32::Foundation::HWND,
     message: u32,
     wparam: windows::Win32::Foundation::WPARAM,
-    lparam: windows::Win32::Foundation::LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LPARAM;
     use windows::Win32::UI::Shell::DefSubclassProc;
-    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongW, SetWindowLongW, WS_VISIBLE};
 
-    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
-    let visible = style as u32 & WS_VISIBLE.0 != 0;
-    if visible {
-        unsafe { SetWindowLongW(hwnd, GWL_STYLE, style & !(WS_VISIBLE.0 as i32)) };
-    }
-    let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-    if visible {
-        unsafe { SetWindowLongW(hwnd, GWL_STYLE, style) };
-    }
-    result
+    unsafe { DefSubclassProc(hwnd, message, wparam, LPARAM(-1)) }
 }
 
 /// The recorder window is frameless too, and only needs the title bar kept from being painted.
@@ -1993,7 +1982,7 @@ unsafe extern "system" fn recorder_messages(
     use windows::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE;
 
     if message == WM_NCACTIVATE {
-        return unsafe { activate_without_caption(hwnd, message, wparam, lparam) };
+        return unsafe { activate_without_caption(hwnd, message, wparam) };
     }
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
@@ -2098,9 +2087,9 @@ unsafe extern "system" fn window_messages(
         WM_SETCURSOR, WM_WINDOWPOSCHANGING,
     };
 
-    // Fullscreen has no title bar to paint, and hiding the window even briefly disturbs how its frames are shown.
+    // Fullscreen has no title bar to paint.
     if message == WM_NCACTIVATE && !has_fullscreen_style(hwnd) {
-        return unsafe { activate_without_caption(hwnd, message, wparam, lparam) };
+        return unsafe { activate_without_caption(hwnd, message, wparam) };
     }
     if message == WM_SETCURSOR && (lparam.0 & 0xffff) as u32 == HTCLIENT && POINTER_HIDDEN.load(Ordering::Relaxed) {
         unsafe { SetCursor(None) };
